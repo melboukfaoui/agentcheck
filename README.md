@@ -63,7 +63,7 @@ minute without an API key. Re-run them on your own agent and suite to size your 
 ## Quickstart
 
 ```bash
-git clone https://github.com/<you>/agentcheck && cd agentcheck
+git clone https://github.com/melboukfaoui/agentcheck && cd agentcheck
 pip install -e ".[dev]"
 
 # offline demo, no API key needed
