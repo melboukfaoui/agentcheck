@@ -1,0 +1,46 @@
+# Example: gate pull requests on a real Claude agent.
+# Copy to .github/workflows/ in your own project and add ANTHROPIC_API_KEY as a repo secret.
+# It evaluates main (baseline) and the PR (candidate) on the same suite, then fails the PR
+# if the candidate is significantly worse, and posts the comparison as a PR comment.
+name: agent-eval
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.base_ref }}
+          path: base
+      - uses: actions/checkout@v4
+        with:
+          path: head
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "./head[claude]"
+      - name: Evaluate baseline (main)
+        working-directory: base
+        run: agentcheck run examples/suites/support.yaml --agent examples.agents.claude_agent:agent --out ../base.json -q
+      - name: Evaluate candidate (this PR)
+        working-directory: head
+        run: agentcheck run examples/suites/support.yaml --agent examples.agents.claude_agent:agent --out ../head.json -q
+      - name: Compare
+        id: compare
+        run: agentcheck compare base.json head.json --markdown report.md
+        continue-on-error: true
+      - name: Comment on PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr comment ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --body-file report.md
+      - if: steps.compare.outcome == 'failure'
+        run: exit 1
