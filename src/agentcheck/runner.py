@@ -148,8 +148,22 @@ def run_suite(
     n = trials or suite.trials
     cases = [c for c in suite.cases if not tags or set(tags) & set(c.tags)]
 
-    jobs = [(case, t) for case in cases for t in range(n)]
     results: dict[str, list[TrialResult]] = {c.id: [] for c in cases}
+    jobs = [(case, t) for case in cases for t in range(n)]
+    for case_id, res in run_jobs(agent, jobs, judge, concurrency, seed, on_trial):
+        results[case_id].append(res)
+    return build_run(suite, agent_ref, cases, results, n, seed, judge_name)
+
+
+def run_jobs(
+    agent: AgentFn,
+    jobs: list[tuple[Case, int]],
+    judge: object | None = None,
+    concurrency: int = 8,
+    seed: int = 0,
+    on_trial: Callable[[str, TrialResult], None] | None = None,
+) -> list[tuple[str, TrialResult]]:
+    """Run (case, trial index) jobs in a thread pool. Returns results in job order."""
 
     def work(job: tuple[Case, int]) -> tuple[str, TrialResult]:
         case, t = job
@@ -159,15 +173,24 @@ def run_suite(
         return case.id, res
 
     with ThreadPoolExecutor(max_workers=max(1, concurrency)) as pool:
-        for case_id, res in pool.map(work, jobs):
-            results[case_id].append(res)
+        return list(pool.map(work, jobs))
 
+
+def build_run(
+    suite: Suite,
+    agent_ref: str,
+    cases: list[Case],
+    results: dict[str, list[TrialResult]],
+    trials_per_case: int,
+    seed: int,
+    judge_name: str | None,
+) -> RunResult:
     return RunResult(
         suite=suite.name,
         agent=agent_ref,
         created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         git_sha=_git_sha(),
-        trials_per_case=n,
+        trials_per_case=trials_per_case,
         seed=seed,
         judge=judge_name,
         cases=[

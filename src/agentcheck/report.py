@@ -135,3 +135,31 @@ def comparison_markdown(cmp: Comparison) -> str:
             f"minimum effect {_signed_pct(-cmp.min_effect)}.</sub>",
         ]
     )
+
+
+def gate_summary(res) -> str:
+    """Terminal output for `agentcheck gate` (takes a sequential.SequentialResult)."""
+    verdict = red("REGRESSION") if res.failed else green("OK")
+    saved = 1 - res.trials_used / res.trials_budget if res.trials_budget else 0.0
+    lines = [
+        bold(f"agentcheck gate · {verdict}"),
+        f"  candidate {res.head.agent}",
+        f"  trials used {res.trials_used}/{res.trials_budget}"
+        f" ({_pct(saved).strip()} saved)" + ("  · stopped early" if res.stopped_early else ""),
+        "",
+        "  look  trials/case  alpha this look  regressed",
+    ]
+    for lk in res.looks:
+        lines.append(
+            f"  {lk.look:>4}  {lk.trials:>11}  {lk.alpha_this_look:>15.5f}  {lk.regressed:>9}"
+        )
+    if res.regressed_cases:
+        lines += ["", bold("Regressed")]
+        for c in res.regressed_cases:
+            lines.append(
+                f"  {red('▼')} {c.id}: {c.base_passes}/{c.base_n} -> {c.head_passes}/{c.head_n}"
+                f"  (p={c.p_value:.2g}, confirmed after {c.decided_at} trials)"
+            )
+    if res.unbaselined:
+        lines.append(f"\n  not in baseline, skipped: {', '.join(res.unbaselined)}")
+    return "\n".join(lines)

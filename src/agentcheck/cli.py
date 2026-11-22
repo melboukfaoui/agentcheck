@@ -1,4 +1,4 @@
-"""Command line: `agentcheck run` and `agentcheck compare`."""
+"""Command line: `agentcheck run`, `agentcheck compare` and `agentcheck gate`."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from .compare import compare_runs
-from .report import comparison_markdown, comparison_summary, run_summary
+from .report import comparison_markdown, comparison_summary, gate_summary, run_summary
 from .runner import RunResult, run_suite
 from .suite import load_suite
 
@@ -83,6 +83,40 @@ def cmd_compare(args: argparse.Namespace) -> int:
     return 1 if cmp.failed else 0
 
 
+def cmd_gate(args: argparse.Namespace) -> int:
+    from .sequential import sequential_gate
+
+    suite = load_suite(args.suite)
+    agent = args.agent or suite.agent
+    if not agent:
+        sys.exit("no agent given: pass --agent module:function or set `agent:` in the suite")
+    baseline = _load_run(args.baseline)
+    judge, judge_name = _make_judge(args.judge)
+    sys.path.insert(0, os.getcwd())
+
+    result = sequential_gate(
+        suite,
+        agent,
+        baseline,
+        max_trials=args.max_trials or baseline.trials_per_case,
+        batch=args.batch,
+        alpha=args.alpha,
+        min_effect=args.min_effect,
+        judge=judge,
+        judge_name=judge_name,
+        concurrency=args.concurrency,
+        seed=args.seed,
+        stop_on_regression=not args.all_regressions,
+    )
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(result.head.model_dump_json(indent=2))
+    print(gate_summary(result))
+    if args.out:
+        print(f"\n  candidate results written to {args.out}")
+    return 1 if result.failed else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="agentcheck", description="Statistically rigorous regression tests for LLM agents."
@@ -115,6 +149,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
     c.add_argument("--markdown", help="also write a Markdown report (for PR comments)")
     c.set_defaults(func=cmd_compare)
+
+    g = sub.add_parser(
+        "gate",
+        help="run a candidate against a baseline file, stopping early on a clear regression",
+    )
+    g.add_argument("suite", help="path to a suite YAML file")
+    g.add_argument("--baseline", required=True, help="baseline results JSON from `run`")
+    g.add_argument("--agent", help="candidate agent as module:function (overrides the suite)")
+    g.add_argument(
+        "--max-trials", type=int, help="trial budget per case (default: same as the baseline)"
+    )
+    g.add_argument("--batch", type=int, default=2, help="trials per case between looks")
+    g.add_argument("--alpha", type=float, default=0.05, help="total false-alarm budget")
+    g.add_argument("--min-effect", type=float, default=0.05)
+    g.add_argument("--concurrency", type=int, default=8)
+    g.add_argument("--judge", default="claude-opus-5-5", help="llm_judge model, or 'none'")
+    g.add_argument("--seed", type=int, default=0)
+    g.add_argument(
+        "--all-regressions",
+        action="store_true",
+        help="keep running after the first regression to find every regressed case",
+    )
+    g.add_argument("--out", help="write the candidate's JSON results here")
+    g.set_defaults(func=cmd_gate)
     return p
 
 

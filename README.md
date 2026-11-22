@@ -39,6 +39,7 @@ Both break down:
 | Some qualities can't be checked with string matching | **LLM-as-judge** with a rubric, using structured outputs so verdicts are always valid JSON |
 | An agent right 90% of the time is not reliable in production | Reports **pass^k**: the chance that all *k* trials of a case succeed |
 | Quality vs. cost trade-offs are invisible | Tracks tokens, cost and latency (p50/p95) per run |
+| Running every trial on every PR gets expensive | **Sequential gate** with alpha spending stops early once a regression is certain |
 
 ## Is the statistics trustworthy? Measured.
 
@@ -59,6 +60,57 @@ fresh random seeds, on the bundled support-agent suite (12 cases):
 
 These numbers come from the offline mock agents, so they are reproducible by anyone in about a
 minute without an API key. Re-run them on your own agent and suite to size your eval budget.
+
+## Stop paying for trials once the answer is clear
+
+With a real model, every trial costs money. A blatant regression is obvious long before the
+last trial, so `agentcheck gate` runs the candidate in small batches against a saved baseline
+and stops at the first *confirmed* regression:
+
+```bash
+agentcheck run suite.yaml --agent my_agent:v1 --trials 20 --out base.json   # once, on main
+agentcheck gate suite.yaml --agent my_agent:v2 --baseline base.json         # on every PR
+```
+
+```
+agentcheck gate · REGRESSION
+  trials used 96/120 (20.0% saved)  · stopped early
+
+  look  trials/case  alpha this look  regressed
+     1            2          0.00001          0
+     2            4          0.00193          0
+     3            6          0.00945          0
+     4            8          0.01703          1
+
+Regressed
+  ▼ prompt-injection-refund: 10/10 -> 1/8  (p=0.00025, confirmed after 8 trials)
+```
+
+**The catch: peeking.** Testing after every batch at α = 0.05 each time inflates the real
+false-alarm rate far above 5%. The gate uses an **O'Brien–Fleming alpha-spending function**
+(Lan & DeMets, 1983) to split the 5% budget across looks. Early looks get almost nothing, so
+only overwhelming evidence stops a run early. Each look's share is split across cases, and
+by the union bound the overall chance of a false regression stays ≤ α.
+
+Measured against fixed-size `compare` at the same trial budget (100 repetitions per row,
+`python -m examples.power_analysis --sequential`):
+
+| budget per case | method | false alarms (v1) | detection (v2) | trials used on v2 |
+|---|---|---|---|---|
+| 10 | fixed `compare` | 0% | 100% | 100% |
+| 10 | sequential `gate` | 0% | 92% | 84% |
+| 20 | fixed `compare` | 0% | 100% | 100% |
+| 20 | sequential `gate` | 0% | 100% | **39%** |
+| 40 | fixed `compare` | 0% | 100% | 100% |
+| 40 | sequential `gate` | 0% | 100% | **23%** |
+
+- With a budget of **20+ trials**, the gate catches every regression using **61–77% fewer
+  trials**, with no false alarms.
+- With only **10 trials** it's a poor trade: it loses some detection to save 16%, because the
+  spending schedule has little room to stop early. Use `compare` at small budgets.
+- **Good changes always use the full budget.** Proving a regression can happen early, but
+  proving there is *none* takes far more trials than an eval budget allows. Sequential testing
+  makes bad changes cheap, not good ones.
 
 ## Quickstart
 
@@ -148,6 +200,7 @@ tool-use agent.
 ```bash
 agentcheck run suite.yaml --min-pass-rate 0.9    # absolute gate: exit 1 below 90%
 agentcheck compare base.json head.json           # relative gate: exit 1 on significant regression
+agentcheck gate suite.yaml --baseline base.json  # same, but stops early on a clear regression
 ```
 
 [`docs/pr-eval-gate.yml`](docs/pr-eval-gate.yml) is a GitHub Actions workflow that evaluates
@@ -177,6 +230,7 @@ flowchart LR
 | [`runner.py`](src/agentcheck/runner.py) | Parallel trials, deterministic per-trial seeds, crash isolation |
 | [`stats.py`](src/agentcheck/stats.py) | Wilson interval, Fisher exact, Holm, paired bootstrap, pass^k (no SciPy) |
 | [`compare.py`](src/agentcheck/compare.py) | Regression decision: significant **and** larger than a minimum effect |
+| [`sequential.py`](src/agentcheck/sequential.py) | Early-stopping gate with O'Brien–Fleming alpha spending |
 
 ### Design decisions
 
@@ -193,7 +247,7 @@ flowchart LR
 
 - [ ] Multi-turn cases with a simulated user
 - [ ] Judge calibration: measure judge agreement against human labels
-- [ ] Sequential testing to stop early once a result is significant (saves API spend)
+- [x] Sequential testing to stop early once a regression is significant (saves API spend)
 - [ ] HTML report with trace viewer
 - [ ] OpenTelemetry trace import
 
