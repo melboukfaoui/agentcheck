@@ -29,7 +29,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e .
-      - run: agentcheck run examples/suites/support.yaml --judge none --min-pass-rate 0.85 --out results/run.json
+      - run: agentcheck run examples/suites/support.yaml --judge none --min-pass-rate 0.85 --out results/run.json --html results/report.html
       - uses: actions/upload-artifact@v4
         with:
           name: eval-results

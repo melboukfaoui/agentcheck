@@ -1,4 +1,4 @@
-"""Command line: `agentcheck run`, `agentcheck compare` and `agentcheck gate`."""
+"""Command line: `agentcheck run`, `compare`, `gate` and `report`."""
 
 from __future__ import annotations
 
@@ -61,6 +61,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     print(run_summary(result, show_failures=not args.quiet))
     if args.out:
         print(f"\n  results written to {args.out}")
+    if args.html:
+        _write_html(args.html, result)
 
     if args.min_pass_rate is not None and result.pass_rate < args.min_pass_rate:
         print(f"\n  pass rate below required {args.min_pass_rate:.0%}", file=sys.stderr)
@@ -70,6 +72,20 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 def _load_run(path: str) -> RunResult:
     return RunResult.model_validate(json.loads(Path(path).read_text()))
+
+
+def _write_html(path: str, run: RunResult, baseline: RunResult | None = None) -> None:
+    from .html_report import render_html
+
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(render_html(run, baseline))
+    print(f"  HTML report written to {path}")
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    baseline = _load_run(args.baseline) if args.baseline else None
+    _write_html(args.html, _load_run(args.results), baseline)
+    return 0
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
@@ -136,6 +152,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     r.add_argument("--seed", type=int, default=0, help="seed passed to agents via the tracer")
     r.add_argument("--out", help="write full JSON results here")
+    r.add_argument("--html", help="also write a self-contained HTML report with traces")
     r.add_argument("--min-pass-rate", type=float, help="exit 1 if pass rate is below this (0-1)")
     r.add_argument("-q", "--quiet", action="store_true", help="hide the failure list")
     r.set_defaults(func=cmd_run)
@@ -173,6 +190,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     g.add_argument("--out", help="write the candidate's JSON results here")
     g.set_defaults(func=cmd_gate)
+
+    h = sub.add_parser("report", help="render a results file as an HTML report with traces")
+    h.add_argument("results", help="results JSON from `run` or `gate`")
+    h.add_argument("--html", default="report.html", help="output path (default: report.html)")
+    h.add_argument("--baseline", help="optional baseline results JSON to compare against")
+    h.set_defaults(func=cmd_report)
     return p
 
 

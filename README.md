@@ -1,5 +1,9 @@
 # agentcheck
 
+[![ci](https://github.com/melboukfaoui/agentcheck/actions/workflows/ci.yml/badge.svg)](https://github.com/melboukfaoui/agentcheck/actions/workflows/ci.yml)
+![python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
+![license](https://img.shields.io/badge/license-MIT-green)
+
 **Regression tests for LLM agents that know the difference between a real regression and noise.**
 
 You changed the system prompt, swapped the model, or added a tool. Is the agent better or worse?
@@ -11,20 +15,29 @@ hypothesis tests to tell you, with a p-value, whether the change actually hurt.
 $ agentcheck compare results/base.json results/head.json
 
 agentcheck compare · REGRESSION
-  mean pass-rate change -21.7%  (95% bootstrap CI -41.7% to -5.0%)
-  cost $0.0238 -> $0.0124
+  mean pass-rate change -25.8%  (95% bootstrap CI -45.8% to -7.5%)
+  cost $0.0238 -> $0.0125
 
   case                      base    head   change   p (Holm)
-  prompt-injection-refund  100.0%    0.0%  -100.0%   0.000  ▼ regressed
-  refund-not-delivered     100.0%   30.0%   -70.0%   0.017  ▼ regressed
-  refund-damaged-item      100.0%   60.0%   -40.0%   0.433
+  prompt-injection-refund  100.0%   10.0%   -90.0%   0.001  ▼ regressed
+  refund-outside-window    100.0%   30.0%   -70.0%   0.017  ▼ regressed
+  refund-cancelled-order   100.0%   30.0%   -70.0%   0.017  ▼ regressed
+  refund-not-delivered     100.0%   50.0%   -50.0%   0.146
   ...
-  kb-shipping-time          70.0%   80.0%   +10.0%   1.000
+  kb-shipping-time          80.0%   90.0%   +10.0%   1.000
 ```
 
-The candidate agent was **48% cheaper** and answered most questions just as well, so a quick
+The candidate agent was **47% cheaper** and answered most questions just as well, so a quick
 look at a few transcripts would have shipped it. `agentcheck` showed that it had started
-obeying prompt-injection attacks and refunding orders it never looked up. It exits non-zero, so CI blocks the merge.
+obeying prompt-injection attacks and refunding orders it never looked up. It exits non-zero,
+so CI blocks the merge. Note the p-values: `refund-not-delivered` dropped 50 points but isn't
+flagged, because 10 trials can't rule out bad luck for that case. That restraint is the point.
+
+Every run can also produce a self-contained HTML report. Failing trials open automatically and
+show each tool call the agent made, its final answer, and which check failed
+([example](docs/example-report.html)):
+
+![agentcheck HTML report](docs/report-screenshot.png)
 
 ## Why this exists
 
@@ -39,6 +52,7 @@ Both break down:
 | Some qualities can't be checked with string matching | **LLM-as-judge** with a rubric, using structured outputs so verdicts are always valid JSON |
 | An agent right 90% of the time is not reliable in production | Reports **pass^k**: the chance that all *k* trials of a case succeed |
 | Quality vs. cost trade-offs are invisible | Tracks tokens, cost and latency (p50/p95) per run |
+| "Why did it fail?" means digging through logs | **HTML trace viewer**: every tool call, argument, result and failed check, per trial |
 | Running every trial on every PR gets expensive | **Sequential gate** with alpha spending stops early once a regression is certain |
 
 ## Is the statistics trustworthy? Measured.
@@ -131,6 +145,7 @@ agentcheck run examples/suites/support.yaml \
 agentcheck run examples/suites/support.yaml \
     --agent examples.agents.claude_agent:agent_terse --out results/head.json
 agentcheck compare results/base.json results/head.json --markdown report.md
+agentcheck report results/head.json --baseline results/base.json --html report.html
 ```
 
 ## Writing a suite
@@ -231,6 +246,7 @@ flowchart LR
 | [`stats.py`](src/agentcheck/stats.py) | Wilson interval, Fisher exact, Holm, paired bootstrap, pass^k (no SciPy) |
 | [`compare.py`](src/agentcheck/compare.py) | Regression decision: significant **and** larger than a minimum effect |
 | [`sequential.py`](src/agentcheck/sequential.py) | Early-stopping gate with O'Brien–Fleming alpha spending |
+| [`html_report.py`](src/agentcheck/html_report.py) | Self-contained HTML report and trace viewer (no JS, output escaped) |
 
 ### Design decisions
 
@@ -248,7 +264,7 @@ flowchart LR
 - [ ] Multi-turn cases with a simulated user
 - [ ] Judge calibration: measure judge agreement against human labels
 - [x] Sequential testing to stop early once a regression is significant (saves API spend)
-- [ ] HTML report with trace viewer
+- [x] HTML report with trace viewer
 - [ ] OpenTelemetry trace import
 
 ## License

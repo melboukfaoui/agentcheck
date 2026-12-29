@@ -29,6 +29,7 @@ class TrialResult(BaseModel):
 
 class CaseResult(BaseModel):
     id: str
+    input: str = ""
     tags: list[str] = Field(default_factory=list)
     trials: list[TrialResult]
 
@@ -194,7 +195,12 @@ def build_run(
         seed=seed,
         judge=judge_name,
         cases=[
-            CaseResult(id=c.id, tags=c.tags, trials=sorted(results[c.id], key=lambda r: r.trial))
+            CaseResult(
+                id=c.id,
+                input=c.input,
+                tags=c.tags,
+                trials=sorted(results[c.id], key=lambda r: r.trial),
+            )
             for c in cases
         ],
     )

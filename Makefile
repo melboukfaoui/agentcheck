@@ -15,3 +15,4 @@ demo:
 	agentcheck run examples/suites/support.yaml --agent examples.agents.mock_agent:agent_v2 \
 		--judge none --out results/head.json -q
 	-agentcheck compare results/base.json results/head.json --markdown results/report.md
+	agentcheck report results/head.json --baseline results/base.json --html results/report.html
